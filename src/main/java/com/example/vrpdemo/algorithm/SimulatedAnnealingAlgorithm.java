@@ -204,42 +204,70 @@ public class SimulatedAnnealingAlgorithm {
         SolutionVO solution = new SolutionVO(depot);
         int numVehicles = vehicles.size();
 
-        // 1. 计算基础角度和扇形区域
-        baseAngle = 360.0 / numVehicles;
-        double overlapAngle = baseAngle * config.getOverlapRatio();
+        // 1. 计算所有节点相对于仓库的角度
+        for (NodeVO node : nodes) {
+            node.calculateAngle(depot.getX(), depot.getY());
+        }
 
-        // 2. 为每辆车分配扇形区域
+        // 2. 按角度排序节点，按密度等分扇形区域
+        List<NodeVO> sortedNodes = new ArrayList<>(nodes);
+        sortedNodes.sort(Comparator.comparingDouble(NodeVO::getAngle));
+
+        int nodesPerVehicle = (int) Math.ceil((double) nodes.size() / numVehicles);
+
+        // 3. 计算每个分组的边界角度，按节点数量等分
+        double[] boundaries = new double[numVehicles + 1];
+        for (int i = 0; i < numVehicles; i++) {
+            int startIdx = i * nodesPerVehicle;
+            if (startIdx >= sortedNodes.size()) {
+                // 车辆数多于节点数，后续车辆没有节点
+                boundaries[i] = (i > 0) ? boundaries[i - 1] : 0;
+                continue;
+            }
+            boundaries[i] = sortedNodes.get(startIdx).getAngle();
+        }
+        // 最后一个边界：回到第一组的起始角度 + 360
+        boundaries[numVehicles] = boundaries[0] + 360.0;
+
+        // 4. 为每辆车分配扇形区域并直接分配节点
         for (int i = 0; i < numVehicles; i++) {
             VehicleVO vehicle = vehicles.get(i);
 
-            // 主责任区角度范围
-            double primaryStart = (i * baseAngle) % 360;
-            double primaryEnd = ((i + 1) * baseAngle) % 360;
+            double primaryStart = boundaries[i];
+            double primaryEnd = boundaries[i + 1];
+            double sectorAngle = primaryEnd - primaryStart;
+            double overlapAngle = sectorAngle * config.getOverlapRatio();
 
             // 扩展区（向两边扩展overlapAngle/2）
             double extendedStart = (primaryStart - overlapAngle / 2 + 360) % 360;
             double extendedEnd = (primaryEnd + overlapAngle / 2) % 360;
 
             // 存储扇形信息
-            double[] sector = {primaryStart, primaryEnd, extendedStart, extendedEnd};
+            double[] sector = {primaryStart % 360, primaryEnd % 360, extendedStart, extendedEnd};
             vehicle.setSector(sector);
             vehicleSectors.put(vehicle.getId(), sector);
 
             solution.addVehicle(vehicle);
         }
 
-        // 3. 计算所有节点相对于仓库的角度
-        for (NodeVO node : nodes) {
-            node.calculateAngle(depot.getX(), depot.getY());
-        }
-
-        // 4. 将节点分配到对应扇形区域
+        // 5. 将节点分配到对应扇形区域
         for (NodeVO node : nodes) {
             double nodeAngle = node.getAngle();
 
             // 找到该角度对应的主责任区车辆
-            int primaryIndex = (int) (nodeAngle / baseAngle);
-            primaryIndex = Math.min(primaryIndex, numVehicles - 1);
+            int primaryIndex = -1;
+            for (int i = 0; i < numVehicles; i++) {
+                double start = boundaries[i];
+                double end = boundaries[i + 1];
+                // 将角度映射到 [start, end) 范围
+                double normalizedAngle = nodeAngle;
+                if (normalizedAngle < start) normalizedAngle += 360.0;
+                if (normalizedAngle >= start && normalizedAngle < end) {
+                    primaryIndex = i;
+                    break;
+                }
+            }
+            if (primaryIndex < 0) primaryIndex = numVehicles - 1;
 
             // 分配给对应车辆
             VehicleVO vehicle = solution.getVehicle(vehicles.get(primaryIndex).getId());
