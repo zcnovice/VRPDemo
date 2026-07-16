@@ -730,6 +730,11 @@ public class SimulatedAnnealingAlgorithm {
         }
         double maxAllowedDist = baselineTotalDist * (1 + maxDistIncreaseRatio);
 
+        // 收敛检测：连续多轮差距无改善则停止，防止2-opt导致的振荡
+        double lastGap = Double.MAX_VALUE;
+        int noImprovementCount = 0;
+        final int NO_IMPROVEMENT_LIMIT = 50;
+
         for (int iter = 0; iter < maxIterations; iter++) {
             // 计算所有车辆里程，找出最大最小
             double maxDist = 0, minDist = Double.MAX_VALUE;
@@ -751,6 +756,19 @@ public class SimulatedAnnealingAlgorithm {
 
             double avgDist = sumDist / vehicleIds.size();
             double gapRatio = avgDist > 0 ? (maxDist - minDist) / avgDist : 0;
+            double currentGap = maxDist - minDist;
+
+            // 收敛检测：差距不再改善时停止，防止2-opt导致的振荡
+            if (currentGap < lastGap - 1.0) {
+                lastGap = currentGap;
+                noImprovementCount = 0;
+            } else {
+                noImprovementCount++;
+                if (noImprovementCount >= NO_IMPROVEMENT_LIMIT) {
+                    log.info("专项均衡优化: 连续{}轮差距未改善(当前{}km)，停止", NO_IMPROVEMENT_LIMIT, String.format("%.0f", currentGap));
+                    break;
+                }
+            }
 
             if (gapRatio <= targetGapRatio) {
                 log.info("专项均衡优化: 差距比={}% 已达标(目标10%)，共移动{}个节点",
@@ -1256,14 +1274,16 @@ public class SimulatedAnnealingAlgorithm {
         int n = route.size();
         if (n < 2) return 0;
 
-        boolean improved = true;
         int improvements = 0;
-        int maxPasses = 10;  // 最多执行10轮完整扫描，防止震荡
+        int maxPasses = 10;
         int passCount = 0;
+        boolean improved = true;
 
         while (improved && passCount < maxPasses) {
             improved = false;
             passCount++;
+            double prePassDist = vehicle.calculateDistance(depot);
+
             for (int i = 0; i < n - 1; i++) {
                 for (int j = i + 1; j < n; j++) {
                     double oldEdge1, oldEdge2, newEdge1, newEdge2;
@@ -1287,10 +1307,15 @@ public class SimulatedAnnealingAlgorithm {
                     double delta = (newEdge1 + newEdge2) - (oldEdge1 + oldEdge2);
                     if (delta < -0.001) {
                         Collections.reverse(route.subList(i, j + 1));
-                        improved = true;
                         improvements++;
                     }
                 }
+            }
+
+            // 只在整轮pass净改善时才继续下一轮
+            double postPassDist = vehicle.calculateDistance(depot);
+            if (postPassDist < prePassDist - 0.001) {
+                improved = true;
             }
         }
 
